@@ -39,14 +39,30 @@ function hash(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+function compareCodePoints(left, right) {
+  let offset = 0;
+  while (offset < left.length && offset < right.length) {
+    const a = left.codePointAt(offset);
+    const b = right.codePointAt(offset);
+    if (a !== b) return a - b;
+    offset += a > 0xffff ? 2 : 1;
+  }
+  return left.length - right.length;
+}
+
 function canonicalIndexDigest(items) {
-  return hash(JSON.stringify(items
+  // Match retrieval_worker.py: code-point order and json.dumps(ensure_ascii=True).
+  // Escape each UTF-16 unit so astral characters serialize as surrogate pairs.
+  const canonical = JSON.stringify(items
     .map((item) => ({
       content_hash: item.content_hash,
       id: item.id,
       logical_key: item.logical_key,
     }))
-    .sort((left, right) => left.logical_key.localeCompare(right.logical_key))));
+    .sort((left, right) => compareCodePoints(left.logical_key, right.logical_key)))
+    .replace(/[\u007f-\uffff]/g, (value) =>
+      '\\u' + value.charCodeAt(0).toString(16).padStart(4, '0'));
+  return hash(canonical);
 }
 
 function terms(value) {
