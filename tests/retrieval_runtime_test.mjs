@@ -192,6 +192,48 @@ try {
   );
   store.close();
 
+  // These digests come from retrieval_worker.py's index_digest, not the
+  // daemon's serializer: ASCII case, and BMP vs supplementary Unicode keys.
+  const workerFixtures = [
+    ['ascii', ['README.md', 'apps/x.py'], '96e4700682b1779d847dbfaed86241d36732987f50768d61f55ec7f85237cc28'],
+    ['unicode', ['src/\u{10000}.md', 'src/\ue000.md', 'src/清单.md'], 'c429d7916c2dfb431a4c8ab130ecb880985881464cf0b098a4d9ab5bf554cbd9'],
+  ];
+  const digestStore = new RetrievalStore({
+    retrieval: path.join(root, 'worker-digests.lbdb'),
+    retrieval_failure: path.join(root, 'worker-digests-failure.json'),
+  });
+  try {
+    for (const [identity, files, indexDigest] of workerFixtures) {
+      const upserts = files.map((file, index) => ({
+        ...sourceDocument(file, 'sample ' + index, vector(index)),
+        id: identity + '-' + index,
+        logical_key: 'source:' + file + ':<module>:1:1',
+        identity,
+        path: file,
+        symbol: '<module>',
+      }));
+      const generation = 'worker-digest-' + identity;
+      const workerManifest = {
+        ...manifest,
+        identity,
+        generation,
+        expected_count: upserts.length,
+        index_digest: indexDigest,
+      };
+      digestStore.apply({
+        identity, generation, manifest: workerManifest, reset: true, upserts,
+        members: upserts.map((item) => item.id),
+      });
+      const accepted = digestStore.apply({
+        identity, generation, manifest: workerManifest, complete: true,
+      });
+      assert.equal(accepted.committed_count, upserts.length);
+      assert.equal(digestStore.status(workerManifest).fresh, true);
+    }
+  } finally {
+    digestStore.close();
+  }
+
   const corruptPath = path.join(root, 'corrupt', 'retrieval.lbdb');
   fs.mkdirSync(path.dirname(corruptPath), { recursive: true });
   fs.writeFileSync(corruptPath, 'not a Ladybug database');
